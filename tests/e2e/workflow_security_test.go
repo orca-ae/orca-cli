@@ -7,68 +7,72 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
 	"sigs.k8s.io/yaml"
 )
 
-func TestManagedAgentsWorkflowTrustBoundary(t *testing.T) {
-	data, err := os.ReadFile("../../.github/workflows/e2e-managed-agents.yml")
+func TestPublicWorkflows(t *testing.T) {
+	const dir = "../../.github/workflows"
+	entries, err := os.ReadDir(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	var w struct {
-		On   map[string]interface{} `json:"on"`
-		Jobs map[string]struct {
-			If     string `json:"if"`
-			RunsOn string `json:"runs-on"`
-			Needs  string `json:"needs"`
-			Steps  []struct {
-				Uses string                 `json:"uses"`
-				With map[string]interface{} `json:"with"`
-				Run  string                 `json:"run"`
-			} `json:"steps"`
-		} `json:"jobs"`
+	if len(entries) != 2 || entries[0].Name() != "ci.yml" || entries[1].Name() != "release-dry-run.yml" {
+		t.Fatalf("review new workflow permissions: %v", entries)
 	}
-	if err := yaml.Unmarshal(data, &w); err != nil {
-		t.Fatal(err)
-	}
-	if len(w.On) != 3 {
-		t.Fatalf("unexpected triggers: %v", w.On)
-	}
-	for _, event := range []string{"push", "schedule", "workflow_dispatch"} {
-		if _, ok := w.On[event]; !ok {
-			t.Fatalf("missing trusted event %s", event)
+	pinned := regexp.MustCompile(`@[0-9a-f]{40}$`)
+	for _, entry := range entries {
+		data, err := os.ReadFile(filepath.Join(dir, entry.Name()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var workflow struct {
+			Permissions map[string]string `json:"permissions"`
+			Jobs        map[string]struct {
+				Permissions any    `json:"permissions"`
+				Environment any    `json:"environment"`
+				RunsOn      string `json:"runs-on"`
+				Timeout     int    `json:"timeout-minutes"`
+				Steps       []struct {
+					Uses string         `json:"uses"`
+					With map[string]any `json:"with"`
+				} `json:"steps"`
+			} `json:"jobs"`
+		}
+		if err := yaml.Unmarshal(data, &workflow); err != nil {
+			t.Fatal(err)
+		}
+		if len(workflow.Permissions) != 1 || workflow.Permissions["contents"] != "read" || len(workflow.Jobs) == 0 {
+			t.Errorf("%s must run with read-only contents access", entry.Name())
+		}
+		for _, key := range []string{"secrets.", "vars.", "pull_request_target:", "workflow_run:", "issue_comment:"} {
+			if strings.Contains(strings.ToLower(string(data)), key) {
+				t.Errorf("%s contains %s", entry.Name(), key)
+			}
+		}
+		for id, job := range workflow.Jobs {
+			if job.Permissions != nil || job.Environment != nil || job.RunsOn != "ubuntu-latest" || job.Timeout <= 0 {
+				t.Errorf("unexpected job configuration in %s/%s", entry.Name(), id)
+			}
+			for _, step := range job.Steps {
+				if step.Uses != "" && !pinned.MatchString(step.Uses) {
+					t.Errorf("unpinned action %s", step.Uses)
+				}
+				if strings.HasPrefix(step.Uses, "actions/checkout@") && step.With["persist-credentials"] != false {
+					t.Error("checkout must not persist credentials")
+				}
+				if strings.HasPrefix(step.Uses, "docker/build-push-action@") && step.With["push"] != false {
+					t.Error("image checks must explicitly disable publishing")
+				}
+			}
 		}
 	}
-	gate := w.Jobs["secret-gate"]
-	wantGate := "github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')"
-	if strings.Join(strings.Fields(gate.If), " ") != wantGate {
-		t.Fatalf("unsafe gate: %s", gate.If)
-	}
-	e2e := w.Jobs["e2e"]
-	if e2e.Needs != "secret-gate" || e2e.If != "needs.secret-gate.outputs.enabled == 'true'" {
-		t.Fatal("E2E must depend on trust gate")
-	}
-	if e2e.RunsOn != "ubuntu-latest" {
-		t.Fatal("credential job must use ephemeral hosted runner")
-	}
-	first := e2e.Steps[0]
-	if first.With["ref"] != "${{ github.sha }}" || first.With["persist-credentials"] != false {
-		t.Fatal("checkout must pin triggering SHA without persisted credential")
-	}
-	for _, step := range e2e.Steps {
-		if strings.Contains(step.Uses, "actions/setup-go@") && step.With["cache"] != false {
-			t.Fatal("trusted E2E must not restore PR caches")
-		}
-		if strings.Contains(step.Run, "create secret docker-registry") {
-			t.Fatal("registry credentials must not enter test cluster")
-		}
-	}
-	if strings.Contains(string(data), "MANAGED_AGENTS_IMAGE_PULL_SECRET") {
-		t.Fatal("no image pull secret may be passed to test cluster")
-	}
+}
+
+func TestManagedAgentsUsePreloadedImages(t *testing.T) {
 	values, err := os.ReadFile("managed-agents-values.yaml")
 	if err != nil {
 		t.Fatal(err)

@@ -87,37 +87,15 @@ as the [README](README.md#quick-start) describes.
   third-party dependency carries a license we can ship, and builds the CLI.
 - `release-dry-run.yml` builds the release binaries and the multi-platform image without publishing
   anything, when a pull request changes the CLI or the release tooling.
-- `e2e-managed-agents.yml` runs the CLI directly against a Helm-installed Managed Agents stack.
-  It needs the `SNBOT_GITHUB_TOKEN` repository secret, so it runs on this repository's own branches
-  and skips pull requests from forks. [tests/e2e/README.md](tests/e2e/README.md) describes the suite.
+
+The [full-stack suite](tests/e2e/README.md) requires a deployment and runs separately.
+Pull requests and pushes to `main` use read-only repository access.
 
 ### Publishing a release
 
-1. Pushes to `main` run `release-please.yml`, which creates or updates a Release PR from
-   Conventional Commits. The PR updates `CHANGELOG.md` and `.release-please-manifest.json`.
-   The initial version is `0.1.0`; while below 1.0, features and breaking changes bump the minor
-   version, and fixes bump the patch version. Review and squash-merge the Release PR.
-2. Release Please creates a **draft** GitHub Release. Only after the draft exists, a separate
-   job creates its `v*.*.*` tag at the release commit. Do not enable `force-tag-creation`: it
-   creates the tag before the draft and can race with the artifact workflow.
-3. The tag triggers `release.yml`, which resumes the draft, builds and publishes binary archives
-   and container images, and publishes the GitHub Release. CLI versions are still stamped from
-   the tag at build time; no source-code version constant is maintained.
-4. The same workflow opens a formula PR in `orca-ae/homebrew-tap`. A maintainer merges it before
-   the new version is available through `brew install orca-ae/tap/ork`.
-
-The `SNBOT_GITHUB_TOKEN` Actions secret available to `orca-ae/orca-cli` must have access to both
-`orca-ae/orca-cli` and `orca-ae/homebrew-tap`, with **Contents: read and write** and
-**Pull requests: read and write** permissions. Tagging commits that change workflows may also
-require **Workflows: read and write**. Unlike `GITHUB_TOKEN`, this token lets generated PRs
-trigger CI and generated tags trigger the artifact workflow. Artifact publication still uses
-the CLI repository's `GITHUB_TOKEN`.
-
-If the secret is absent, release preparation fails explicitly; the Homebrew step in a manually
-tagged release still warns and skips the formula update. `workflow_dispatch` on `main` can
-refresh release preparation. If the tag job fails after the draft is created, use **Re-run failed
-jobs**, not a new workflow run, to preserve the preparation job's tag and commit outputs.
-Existing tags at the same commit are accepted; conflicting tags are never moved.
+Maintainers coordinate releases separately. Before publication, verify the reviewed commit,
+tag, archive checksums, image platforms and Homebrew formula. The dry run builds local
+artifacts only. It does not create tags, sign images or publish packages.
 
 ## How the code is organized
 
