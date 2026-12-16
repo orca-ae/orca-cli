@@ -12,20 +12,27 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   test:
     name: Test
     runs-on: ubuntu-latest
+    timeout-minutes: 20
 
     steps:
       - name: Check out repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Set up Go
-        uses: actions/setup-go@v7
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-          cache: true
+          cache: false
 
       - name: Check formatting
         shell: bash
@@ -45,7 +52,7 @@ jobs:
 
       - name: Validate E2E shell scripts
         run: |
-          bash -n tests/e2e/*.sh
+          for script in tests/e2e/*.sh; do bash -n "$script"; done
           tests/e2e/test-aggregation.sh
 
       - name: Validate GitHub workflows
