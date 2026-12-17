@@ -21,12 +21,16 @@ brew install orca-ae/tap/ork
 ```
 
 **Release archives.** Each [release](https://github.com/orca-ae/orca-cli/releases) has an
-`ork_<tag>_<os>_<arch>` archive for Linux, macOS and Windows on amd64 and arm64, and a
-`checksums.txt`. Check an archive before you unpack it:
+`ork_<tag>_<os>_<arch>` archive for Linux, macOS and Windows on amd64 and arm64, and an
+`ork_<version>_checksums.txt` (`checksums.txt` for releases up to 0.6.0). Check an archive before
+you unpack it:
 
 ```bash
-sha256sum --ignore-missing -c checksums.txt   # on macOS: shasum -a 256 --ignore-missing -c checksums.txt
+sha256sum --ignore-missing -c ork_X.Y.Z_checksums.txt   # on macOS: shasum -a 256 --ignore-missing -c ork_X.Y.Z_checksums.txt
 ```
+
+The checksums file is signed, with SLSA provenance; see
+[Verify open source releases](https://docs.streamnative.io/cloud/security/verify-open-source-releases).
 
 Each archive also carries the license, the notice and the licenses of the third-party code
 compiled into `ork`.
