@@ -1,0 +1,55 @@
+# Copyright The Orca Authors
+# SPDX-License-Identifier: Apache-2.0
+
+# Release build for streamnative/oss-release (SNIP-198). oss-release runs goreleaser on the tagged commit with no
+# credentials, builds the image from the linux binaries with Dockerfile.goreleaser, then signs and publishes the
+# archives, the GitHub Release, docker.io/streamnative/orca-cli and the orca-ae/homebrew-tap formula. Nothing here
+# publishes or signs; the archive and checksums names are listed in oss-release's projects.toml and must match.
+version: 2
+
+project_name: ork
+
+before:
+  hooks:
+    # Third-party license texts for the archives (go-licenses, pinned in the script).
+    - ./scripts/third-party-licenses.sh build/THIRD_PARTY_LICENSES
+
+builds:
+  - id: ork
+    main: ./cmd/ork
+    binary: ork
+    env:
+      - CGO_ENABLED=0
+    flags:
+      - -trimpath
+    ldflags:
+      - -s -w -X main.version={{ .Version }}
+    goos: [linux, darwin, windows]
+    goarch: [amd64, arm64]
+
+archives:
+  - id: ork
+    ids: [ork]
+    name_template: "ork_v{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    formats: [tar.gz]
+    format_overrides:
+      - goos: windows
+        formats: [zip]
+    wrap_in_directory: true
+    files:
+      - LICENSE
+      - NOTICE
+      - README.md
+      - src: build/THIRD_PARTY_LICENSES/**/*
+        dst: THIRD_PARTY_LICENSES
+        strip_parent: false
+
+checksum:
+  name_template: "ork_{{ .Version }}_checksums.txt"
+  algorithm: sha256
+
+changelog:
+  disable: true
+
+release:
+  disable: true

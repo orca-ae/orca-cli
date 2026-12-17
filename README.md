@@ -37,7 +37,7 @@ compiled into `ork`.
 go install github.com/orca-ae/orca-cli/cmd/ork@latest
 ```
 
-**Container image:** `ghcr.io/orca-ae/orca-cli`. See [Container image](#container-image).
+**Container image:** `docker.io/streamnative/orca-cli`. See [Container image](#container-image).
 
 `ork --version` prints the installed version.
 
@@ -383,13 +383,14 @@ image references, for testing another compatible release.
 
 Tagged releases publish a multi-platform image for `linux/amd64` and `linux/arm64`:
 
-- `ghcr.io/orca-ae/orca-cli:vX.Y.Z`
-- `ghcr.io/orca-ae/orca-cli:X.Y.Z`
-- `ghcr.io/orca-ae/orca-cli:sha-<12-character-commit>`
-- `ghcr.io/orca-ae/orca-cli:latest`, for stable releases only
+- `docker.io/streamnative/orca-cli:X.Y.Z`
+- `docker.io/streamnative/orca-cli:latest`, for the newest stable release only
 
-Images carry BuildKit provenance and SBOM attestations, and are signed with keyless cosign through
-GitHub OIDC.
+Releases are built and published by StreamNative's release pipeline. Each image is signed by digest
+and carries SLSA provenance and an SPDX SBOM per platform; see
+[Verify open source releases](https://docs.streamnative.io/cloud/security/verify-open-source-releases).
+
+Releases up to `0.6.0` remain at `ghcr.io/orca-ae/orca-cli` under their original tags and digests.
 
 The image runs as UID/GID `1000`, keeps `/bin/sh` so it can serve as a toolset pod, and uses
 `/workspace` as its working directory. `ork` is the entrypoint:
@@ -402,7 +403,7 @@ export ORCA_ACCESS_TOKEN
 docker run --rm \
   --env ORCA_REGISTRY_URL \
   --env ORCA_ACCESS_TOKEN \
-  ghcr.io/orca-ae/orca-cli:X.Y.Z agent list
+  docker.io/streamnative/orca-cli:X.Y.Z agent list
 ```
 
 Pass credentials at runtime, never through Docker build arguments or image layers. For Kubernetes,
@@ -418,7 +419,7 @@ spec:
   automountServiceAccountToken: false
   containers:
     - name: orca
-      image: ghcr.io/orca-ae/orca-cli:X.Y.Z
+      image: docker.io/streamnative/orca-cli:X.Y.Z
       command: [/bin/sh, -c]
       args:
         - |
