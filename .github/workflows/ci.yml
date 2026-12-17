@@ -75,4 +75,7 @@ jobs:
           --disallowed_types=forbidden,restricted,reciprocal,unknown
 
       - name: Build CLI
-        run: go build ./cmd/ork
+        run: CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" ./cmd/ork
+
+      - name: Verify TLS 1.3 key exchange with the CLI binary
+        run: ORK_BIN="$PWD/ork" go test -count=1 -v ./tests/tls
