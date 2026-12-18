@@ -63,6 +63,41 @@ ork local --data-dir "$LOCAL_DIR" stop
 [Run a local engine](#run-a-local-engine) describes what the stack contains and how to configure
 it.
 
+## Hybrid TLS key exchange
+
+CI and dry-run builds select Go 1.25 or later from `go.mod`. The CLI
+uses the default Go TLS groups. Keep hybrid key exchange enabled in
+`GODEBUG` (in particular, avoid `tlsmlkem=0`). To test a release binary
+on Linux, set `ORK_BIN` to its absolute path. Linux allows the test to trust
+a temporary CA through `SSL_CERT_FILE` without installing it on the host.
+
+The PR dry run registers QEMU and runs `./scripts/test-release-tls.sh` after
+the goreleaser snapshot build. The script checks that the amd64 and arm64
+archives hold the Linux binaries goreleaser built, the ones the image is
+built from, and runs this suite on each.
+
+Run the loopback check from a source checkout with no service credentials.
+
+```sh
+CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o ork ./cmd/ork
+ORK_BIN="$PWD/ork" go test -count=1 -v ./tests/tls
+```
+
+The test checks the negotiated TLS 1.3 group on separate agent and event
+stream connections. It expects `X25519MLKEM768` with the server's default
+groups, with both hybrid and classical groups enabled, and with only the
+hybrid group enabled. A classical-only server must negotiate `X25519`.
+Both paths must reject an untrusted CA and a mismatched host. This test
+does not qualify post-quantum certificate signatures.
+
+To qualify an Orca-managed test endpoint on a supported runtime, use
+separate connections to list agents and to stream events from an existing
+test session.
+Match each API and SSE request to the client-facing TLS log by time,
+host, path and connection ID. Require TLS 1.3 with `X25519MLKEM768` on
+every connection. Missing handshake evidence or a fallback to `X25519`
+fails qualification even if the request succeeds.
+
 ## Connect to a deployment
 
 Pass the deployment host root as `--registry-url`, with no `/v1`, `/v1/registry` or `/api/v1`
