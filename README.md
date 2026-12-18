@@ -21,12 +21,16 @@ brew install orca-ae/tap/ork
 ```
 
 **Release archives.** Each [release](https://github.com/orca-ae/orca-cli/releases) has an
-`ork_<tag>_<os>_<arch>` archive for Linux, macOS and Windows on amd64 and arm64, and a
-`checksums.txt`. Check an archive before you unpack it:
+`ork_<tag>_<os>_<arch>` archive for Linux, macOS and Windows on amd64 and arm64, and an
+`ork_<version>_checksums.txt` (`checksums.txt` for releases up to 0.6.0). Check an archive before
+you unpack it:
 
 ```bash
-sha256sum --ignore-missing -c checksums.txt   # on macOS: shasum -a 256 --ignore-missing -c checksums.txt
+sha256sum --ignore-missing -c ork_X.Y.Z_checksums.txt   # on macOS: shasum -a 256 --ignore-missing -c ork_X.Y.Z_checksums.txt
 ```
+
+The checksums file is signed, with SLSA provenance; see
+[Verify open source releases](https://docs.streamnative.io/cloud/security/verify-open-source-releases).
 
 Each archive also carries the license, the notice and the licenses of the third-party code
 compiled into `ork`.
@@ -37,7 +41,7 @@ compiled into `ork`.
 go install github.com/orca-ae/orca-cli/cmd/ork@latest
 ```
 
-**Container image:** `ghcr.io/orca-ae/orca-cli`. See [Container image](#container-image).
+**Container image:** `docker.io/streamnative/orca-cli`. See [Container image](#container-image).
 
 `ork --version` prints the installed version.
 
@@ -67,9 +71,10 @@ uses the default Go TLS groups. Keep hybrid key exchange enabled in
 on Linux, set `ORK_BIN` to its absolute path. Linux allows the test to trust
 a temporary CA through `SSL_CERT_FILE` without installing it on the host.
 
-The PR dry run registers QEMU and runs `./scripts/test-release-tls.sh` with
-the dry-run tag. The script compares the staged Linux binaries with their
-amd64 and arm64 archives and runs this suite on each.
+The PR dry run registers QEMU and runs `./scripts/test-release-tls.sh` after
+the goreleaser snapshot build. The script checks that the amd64 and arm64
+archives hold the Linux binaries goreleaser built, the ones the image is
+built from, and runs this suite on each.
 
 Run the loopback check from a source checkout with no service credentials.
 
@@ -417,13 +422,14 @@ image references, for testing another compatible release.
 
 Tagged releases publish a multi-platform image for `linux/amd64` and `linux/arm64`:
 
-- `ghcr.io/orca-ae/orca-cli:vX.Y.Z`
-- `ghcr.io/orca-ae/orca-cli:X.Y.Z`
-- `ghcr.io/orca-ae/orca-cli:sha-<12-character-commit>`
-- `ghcr.io/orca-ae/orca-cli:latest`, for stable releases only
+- `docker.io/streamnative/orca-cli:X.Y.Z`
+- `docker.io/streamnative/orca-cli:latest`, for the newest stable release only
 
-Images carry BuildKit provenance and SBOM attestations, and are signed with keyless cosign through
-GitHub OIDC.
+Releases are built and published by StreamNative's release pipeline. Each image is signed by digest
+and carries SLSA provenance and an SPDX SBOM per platform; see
+[Verify open source releases](https://docs.streamnative.io/cloud/security/verify-open-source-releases).
+
+Releases up to `0.6.0` remain at `ghcr.io/orca-ae/orca-cli` under their original tags and digests.
 
 The image runs as UID/GID `1000`, keeps `/bin/sh` so it can serve as a toolset pod, and uses
 `/workspace` as its working directory. `ork` is the entrypoint:
@@ -436,7 +442,7 @@ export ORCA_ACCESS_TOKEN
 docker run --rm \
   --env ORCA_REGISTRY_URL \
   --env ORCA_ACCESS_TOKEN \
-  ghcr.io/orca-ae/orca-cli:X.Y.Z agent list
+  docker.io/streamnative/orca-cli:X.Y.Z agent list
 ```
 
 Pass credentials at runtime, never through Docker build arguments or image layers. For Kubernetes,
@@ -452,7 +458,7 @@ spec:
   automountServiceAccountToken: false
   containers:
     - name: orca
-      image: ghcr.io/orca-ae/orca-cli:X.Y.Z
+      image: docker.io/streamnative/orca-cli:X.Y.Z
       command: [/bin/sh, -c]
       args:
         - |

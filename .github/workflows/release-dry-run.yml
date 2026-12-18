@@ -1,14 +1,17 @@
 # Copyright The Orca Authors
 # SPDX-License-Identifier: Apache-2.0
 
-# Verify release packaging on pull requests without publishing artifacts.
+# Verify release packaging on pull requests without publishing artifacts. Releases are built and published by
+# streamnative/oss-release (SNIP-198) from .goreleaser.yaml and Dockerfile.goreleaser; this runs the same build as a
+# snapshot and builds the image the way oss-release does: one platform at a time, from a context holding only the
+# linux binary.
 name: Release dry run
 
 on:
   pull_request:
     paths:
-      - '.dockerignore'
-      - 'Dockerfile'
+      - '.goreleaser.yaml'
+      - 'Dockerfile.goreleaser'
       - '.github/workflows/release-dry-run.yml'
       - 'cmd/**'
       - 'pkg/**'
@@ -16,8 +19,8 @@ on:
       - 'go.sum'
       - 'LICENSE'
       - 'NOTICE'
-      - 'scripts/**'
-      - 'tests/*.sh'
+      - 'scripts/third-party-licenses.sh'
+      - 'scripts/test-release-tls.sh'
       - 'tests/tls/**'
 
 permissions:
@@ -31,132 +34,88 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  image:
-    name: Build multi-arch image
+  snapshot:
+    name: Build archives and images
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0
 
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           cache: false
 
-      - name: Validate release helpers
+      # The goreleaser oss-release uses (streamnative/oss-release .github/workflows/_goreleaser.yml).
+      - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
+        with:
+          distribution: goreleaser
+          version: v2.20.5
+          install-only: true
+
+      - name: Build a goreleaser snapshot
+        run: goreleaser release --snapshot --clean --skip=publish,sign,docker,announce
+
+      - name: Fail if the build changed tracked files
         run: |
-          ./tests/release-metadata.sh
-          ./tests/dockerhub-metadata.sh
-          ./tests/homebrew-formula.sh
+          set -euo pipefail
+          changed="$(git status --porcelain --untracked-files=no)"
+          if [ -n "$changed" ]; then echo "::error::the build changed tracked files:"; echo "$changed"; exit 1; fi
 
-      - name: Run tests
-        run: go test ./...
-
-      - name: Build release archives
-        run: ./scripts/build-release-archives.sh v0.0.0-release-dry-run 0.0.0-release-dry-run
+      - name: Check archives and checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd dist
+          sums=(ork_*_checksums.txt)
+          [ "${#sums[@]}" -eq 1 ] && [ -f "${sums[0]}" ]
+          sha256sum -c "${sums[0]}"
+          for target in linux_amd64 linux_arm64 darwin_amd64 darwin_arm64 windows_amd64 windows_arm64; do
+            binary=ork; ext=tar.gz
+            if [[ "$target" == windows_* ]]; then binary=ork.exe; ext=zip; fi
+            archives=(ork_v*_"$target"."$ext")
+            [ "${#archives[@]}" -eq 1 ] && [ -f "${archives[0]}" ] || { echo "::error::no single archive for $target"; exit 1; }
+            name="$(basename "${archives[0]}" ".$ext")"
+            if [ "$ext" = zip ]; then listing="$(unzip -Z1 "${archives[0]}")"; else listing="$(tar -tzf "${archives[0]}")"; fi
+            for member in "$binary" LICENSE NOTICE README.md; do
+              grep -Fqx "$name/$member" <<< "$listing" || { echo "::error::$member missing from $name"; exit 1; }
+            done
+            grep -q "^$name/THIRD_PARTY_LICENSES/.*/LICENSE" <<< "$listing" || { echo "::error::no third-party licenses in $name"; exit 1; }
+          done
+          # oss-release puts exactly one linux binary per architecture, build id ork, into the image.
+          for arch in amd64 arm64; do
+            test "$(jq --arg a "$arch" '[.[] | select(.type == "Binary" and .goos == "linux" and .goarch == $a and .extra.ID == "ork")] | length' artifacts.json)" = 1
+          done
 
       - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
         with:
           cache-image: false
 
-      - name: Verify TLS 1.3 with both staged Linux binaries
-        run: ./scripts/test-release-tls.sh v0.0.0-release-dry-run
-
-      - name: Check release archives and formula
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          (cd dist && sha256sum -c checksums.txt)
-          for archive in dist/ork_*.tar.gz; do
-            name="$(basename "${archive}" .tar.gz)"
-            listing="$(tar -tzf "${archive}")"
-            for member in ork LICENSE NOTICE README.md THIRD_PARTY_LICENSES/; do
-              grep -Fqx "${name}/${member}" <<< "${listing}"
-            done
-          done
-          ./scripts/homebrew-formula.sh v0.0.0-release-dry-run dist/checksums.txt > "${RUNNER_TEMP}/ork.rb"
-          ruby -c "${RUNNER_TEMP}/ork.rb"
+      - name: Verify TLS 1.3 with both linux binaries
+        run: ./scripts/test-release-tls.sh
 
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
         with:
           cache-binary: false
 
-      - name: Build multi-arch image
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        with:
-          context: .
-          platforms: linux/amd64,linux/arm64
-          pull: true
-          push: false
-          tags: local/orca-cli:release-dry-run
-          outputs: type=oci,dest=${{ runner.temp }}/orca-cli.oci.tar
-          build-args: |
-            ORCA_CLI_VERSION=0.0.0-release-dry-run
-            ORCA_CLI_REVISION=${{ github.sha }}
-          provenance: true
-          sbom: true
-
-      - name: Verify OCI platform manifest
+      - name: Build and smoke test each platform's image
         shell: bash
         run: |
           set -euo pipefail
-
-          layout="${RUNNER_TEMP}/orca-cli-oci"
-          mkdir -p "${layout}"
-          tar -xf "${RUNNER_TEMP}/orca-cli.oci.tar" -C "${layout}"
-          index_digest="$(jq -r '.manifests[0].digest' "${layout}/index.json")"
-          manifest="${layout}/blobs/sha256/${index_digest#sha256:}"
-          jq -e '
-            [.manifests[].platform
-              | select(.os == "linux")
-              | "\(.os)/\(.architecture)"]
-            | sort == ["linux/amd64", "linux/arm64"]
-          ' "${manifest}" >/dev/null
-
-      - name: Build loadable amd64 image
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        with:
-          context: .
-          platforms: linux/amd64
-          pull: false
-          push: false
-          load: true
-          tags: local/orca-cli:release-dry-run-amd64
-          build-args: |
-            ORCA_CLI_VERSION=0.0.0-release-dry-run
-            ORCA_CLI_REVISION=${{ github.sha }}
-          provenance: false
-          sbom: false
-
-      - name: Build loadable arm64 image
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        with:
-          context: .
-          platforms: linux/arm64
-          pull: false
-          push: false
-          load: true
-          tags: local/orca-cli:release-dry-run-arm64
-          build-args: |
-            ORCA_CLI_VERSION=0.0.0-release-dry-run
-            ORCA_CLI_REVISION=${{ github.sha }}
-          provenance: false
-          sbom: false
-
-      - name: Smoke test image
-        shell: bash
-        run: |
-          set -euo pipefail
-
+          version="$(jq -r .version dist/metadata.json)"
           for arch in amd64 arm64; do
+            bin="$(jq -r --arg a "$arch" '.[] | select(.type == "Binary" and .goos == "linux" and .goarch == $a and .extra.ID == "ork") | .path' dist/artifacts.json)"
+            ctx="$(mktemp -d)"
+            cp -- "$bin" "$ctx/"
             image="local/orca-cli:release-dry-run-${arch}"
+            docker buildx build --platform "linux/${arch}" --provenance=false --sbom=false --pull --load \
+              --tag "$image" --file Dockerfile.goreleaser "$ctx"
             help_output="$(docker run --rm --platform "linux/${arch}" "${image}" --help)"
             grep -Fq 'Manage and interact with resources in Orca Agent Engine' <<< "${help_output}"
-            test "$(docker run --rm --platform "linux/${arch}" "${image}" --version)" = \
-              'ork version 0.0.0-release-dry-run'
+            test "$(docker run --rm --platform "linux/${arch}" "${image}" --version)" = "ork version ${version}"
             docker run --rm --platform "linux/${arch}" \
               --env ORCA_REGISTRY_URL=https://registry.example.test/v1/registry \
               --env ORCA_ACCESS_TOKEN=runtime-only-test-token \
@@ -165,15 +124,11 @@ jobs:
               test "$(id -g)" = 1000
               test "$HOME" = /home/orca
               test -w "$HOME"
+              test "$(pwd)" = /workspace
               test "$ORCA_REGISTRY_URL" = https://registry.example.test/v1/registry
               test "$ORCA_ACCESS_TOKEN" = runtime-only-test-token
               command -v ork >/dev/null
-              test -f /usr/share/doc/ork/LICENSE
-              test -f /usr/share/doc/ork/NOTICE
-              test -d /usr/share/doc/ork/THIRD_PARTY_LICENSES
             '
             test "$(docker image inspect "${image}" --format '{{ index .Config.Labels "org.opencontainers.image.licenses" }}')" = \
               'Apache-2.0'
-            test "$(docker image inspect "${image}" --format '{{ index .Config.Labels "org.opencontainers.image.version" }}')" = \
-              '0.0.0-release-dry-run'
           done

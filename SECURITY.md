@@ -44,7 +44,7 @@ We don't run a bug bounty program.
 
 This policy covers the code in this repository and what is built from it: the `ork` release
 archives, the Homebrew formula in [`orca-ae/homebrew-tap`](https://github.com/orca-ae/homebrew-tap)
-and the `ghcr.io/orca-ae/orca-cli` image. Report vulnerabilities in Orca Agent Engine itself as its
+and the `docker.io/streamnative/orca-cli` image (releases up to 0.6.0: `ghcr.io/orca-ae/orca-cli`). Report vulnerabilities in Orca Agent Engine itself as its
 [security policy](https://github.com/orca-ae/orca-agent-engine/security/policy) describes.
 
 `ork local` starts a stack for development. Its Harness runs agent code in an unisolated in-memory
